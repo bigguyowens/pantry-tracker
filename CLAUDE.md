@@ -25,7 +25,9 @@ Personal pantry inventory PWA for Mike and Kelen. Read `docs/PLAN.md` for goals,
 - **Bind to 0.0.0.0** and listen on port 3000 inside the container. No host port mapping.
 - **Use `node:22-slim`, not alpine.** better-sqlite3 uses glibc prebuilds.
 - **Parsed AI output is never saved without a review step.** Receipts, photos, and voice all show a confirm screen first.
-- **Identify the user from the `cf-access-authenticated-user-email` header** via `lib/user.ts`. Do not build a login.
+- **Auth is Cloudflare Access plus `src/middleware.ts`.** The middleware verifies the Access token on every request and fails closed in production when `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are unset. `lib/user.ts` reads the verified email from `x-pantry-user`, which clients cannot set. Do not build a login. Keep `/api/health` open and nothing else.
+- **Photo and receipt reading** goes through `lib/vision.ts` (forced tool call to the Claude API) and `lib/ingest.ts` (cleans the model's output). Mock `fetch` in tests. Never log request bodies or the API key.
+- **On Mike's Windows desktop `NODE_ENV=production` is set globally.** Run `Remove-Item Env:NODE_ENV` and `npm install --include=dev` before working, or dev tools are skipped.
 - **Keep dependencies few.** Prefer what is already installed.
 - **Line endings are LF.** `.gitattributes` enforces it. A CRLF in the Dockerfile breaks the container.
 

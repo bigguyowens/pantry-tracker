@@ -15,7 +15,7 @@ A personal pantry inventory app for two users (Mike and Kelen), all on iPhone. I
 | App type | Installable web app (PWA) | One codebase for iPhone and desktop. Camera and mic work in Safari standalone mode. |
 | Framework | Next.js 15, App Router, TypeScript | Matches the existing Next.js apps on the server. |
 | Database | SQLite via better-sqlite3, file in `DATA_DIR` | Two users. No separate DB service. Easy to back up. |
-| Auth | Cloudflare Access (email one-time code) | No password system to build. The app reads the `cf-access-authenticated-user-email` header. |
+| Auth | Cloudflare Access (email one-time code), verified in the app | No password system to build. `src/middleware.ts` checks the Access token on every request and refuses everything in production until `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` are set. |
 | Barcode scanning | `@zxing/browser` | Safari has no `BarcodeDetector`. |
 | Product lookup | Open Food Facts API | Free, no key. |
 | Receipts and photos (Phase 2) | Claude API vision, structured JSON out | Reads messy receipts better than classic OCR. |
@@ -40,14 +40,16 @@ Rule: a repeat scan of the same barcode in the same unit adds to the existing ro
 - Per-project usage totals.
 - Dockerfile, GHCR workflow, PWA manifest and icons.
 
+UI pass done: inventory first, bottom sheets instead of browser pop-ups, one card per project.
+
 **Left to verify on a real phone:** camera permission prompt, scanning in Safari standalone mode, Add to Home Screen.
 
-### Phase 2: Photos and receipts
-- `POST /api/ingest/receipt`: accepts an image, calls Claude vision, returns `[{name, quantity, unit, confidence}]`.
-- `POST /api/ingest/photo`: same shape for a photo of items on the counter.
-- Review screen: show the parsed list, let the user fix names and quantities, then save. Never auto-save.
-- Downscale images in the browser to about 1600px on the long edge before upload.
-- Env: `ANTHROPIC_API_KEY`.
+### Phase 2: Photos and receipts (built, not yet tried with a real key)
+- `POST /api/ingest` takes an image and a kind (`receipt` or `photo`), calls Claude with a forced tool call, and returns `{items, note}`. It saves nothing.
+- Review screen: the parsed list is editable. Fix names, amounts, units, and locations, drop wrong rows, then add. Never auto-save.
+- Images are shrunk in the browser to 1600px on the long edge before upload.
+- Env: `ANTHROPIC_API_KEY` (required), `ANTHROPIC_MODEL` (optional, default `claude-sonnet-5-5`).
+- Tested with a mocked API only. First real receipt will show how well store abbreviations come out. Tune the prompt in `lib/vision.ts`.
 
 ### Phase 3: Voice and units
 - Mic button records audio (MediaRecorder). `POST /api/voice` transcribes it.
@@ -68,7 +70,8 @@ Rule: a repeat scan of the same barcode in the same unit adds to the existing ro
 - Public hostname is a subdomain on `treemud.dev`. Added at deploy time, not in code.
 - Image: `ghcr.io/bigguyowens/pantry-tracker:latest`. Pushes to `main` build it. Watchtower redeploys within about 5 minutes.
 - Data bind mount: `/srv/apps/pantry-data` to `/data`. Env file: `/srv/apps/pantry/.env`.
-- Gate the hostname with a Cloudflare Access email allow-list (Mike and Kelen).
+- Gate the hostname with a Cloudflare Access email allow-list (Mike and Kelen). Do not add the tunnel hostname until the Access application exists.
+- Copy the application's AUD tag and the team domain into the server `.env` as `CF_ACCESS_AUD` and `CF_ACCESS_TEAM_DOMAIN`. Until then the container runs but returns 503 for everything except `/api/health`.
 - Example stack: `docker-compose.example.yml`.
 
 ## Definition of done per phase

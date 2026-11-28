@@ -1,7 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LOCATIONS, UNITS } from "@/lib/constants";
+import { downscaleToJpeg } from "@/lib/image";
+import type { ParsedItem } from "@/lib/ingest";
+import ReviewSheet from "./ReviewSheet";
 import Scanner from "./Scanner";
+import Sheet from "./Sheet";
 
 type Item = {
   id: number;
@@ -15,87 +20,100 @@ type Item = {
 
 type ProjectTotal = { project: string; item_name: string; unit: string; total: number };
 
-const UNITS = ["count", "cup", "tbsp", "tsp", "oz", "lb", "g", "kg", "ml", "l"];
-const LOCATIONS = ["pantry", "fridge", "freezer", "garage", "other"];
+type Draft = { name: string; brand: string; barcode: string; quantity: string; unit: string; location: string };
+const blank: Draft = { name: "", brand: "", barcode: "", quantity: "1", unit: "count", location: "pantry" };
 
-const blank = { name: "", brand: "", barcode: "", quantity: "1", unit: "count", location: "pantry" };
+type SheetState =
+  | null
+  | { type: "scan" }
+  | { type: "add"; draft: Draft }
+  | { type: "item"; id: number }
+  | { type: "review"; kind: "receipt" | "photo"; items: ParsedItem[]; note: string | null };
+
+const fmt = (n: number) => String(Math.round(n * 100) / 100);
+
+async function postJson(url: string, body: unknown, method = "POST") {
+  return fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+}
 
 export default function Inventory() {
   const [items, setItems] = useState<Item[]>([]);
   const [totals, setTotals] = useState<ProjectTotal[]>([]);
-  const [form, setForm] = useState(blank);
-  const [scanning, setScanning] = useState(false);
+  const [sheet, setSheet] = useState<SheetState>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
+  const receiptInput = useRef<HTMLInputElement>(null);
+  const photoInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     const [a, b] = await Promise.all([fetch("/api/items"), fetch("/api/usage")]);
-    setItems((await a.json()).items);
-    setTotals((await b.json()).projects);
+    if (a.ok) setItems((await a.json()).items);
+    if (b.ok) setTotals((await b.json()).projects);
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  async function onScan(code: string) {
-    setScanning(false);
-    setStatus(`Looking up ${code}…`);
-    const res = await fetch(`/api/lookup/${code}`);
-    const data = await res.json();
-    setForm((f) => ({
-      ...f,
-      barcode: code,
-      name: data.found ? data.name : f.name,
-      brand: data.found ? (data.brand ?? "") : f.brand,
-    }));
-    setStatus(data.found ? `Found: ${data.name}` : "Not in the database. Type the name in.");
-  }
+  const close = useCallback(() => setSheet(null), []);
 
-  async function add(e: React.FormEvent) {
-    e.preventDefault();
-    const res = await fetch("/api/items", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: form.name,
-        brand: form.brand || null,
-        barcode: form.barcode || null,
-        quantity: Number(form.quantity),
-        unit: form.unit,
-        location: form.location,
-      }),
-    });
-    if (res.ok) {
-      setForm(blank);
-      setStatus("Added.");
-      load();
-    } else {
-      setStatus("Could not add that item. Check the name and quantity.");
+  async function onScan(code: string) {
+    setSheet(null);
+    setStatus(`Looking up ${code}…`);
+    try {
+      const data = await (await fetch(`/api/lookup/${code}`)).json();
+      setSheet({
+        type: "add",
+        draft: { ...blank, barcode: code, name: data.found ? data.name : "", brand: data.found ? (data.brand ?? "") : "" },
+      });
+      setStatus(data.found ? null : "Not in the database. Type the name in.");
+    } catch {
+      setSheet({ type: "add", draft: { ...blank, barcode: code } });
+      setStatus("Lookup failed. Type the name in.");
     }
   }
 
-  async function use(item: Item) {
-    const raw = window.prompt(`How much ${item.name} did you use? (${item.unit})`);
-    if (!raw) return;
-    const amount = Number(raw);
-    if (!(amount > 0)) return;
-    const project = window.prompt("Project? (optional)") || null;
-    const res = await fetch(`/api/items/${item.id}/use`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ amount, project }),
-    });
-    const data = await res.json();
-    if (data.clamped) setStatus(`You only had ${item.quantity} ${item.unit}. Stock is now 0.`);
+  async function readImage(kind: "receipt" | "photo", file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setStatus(kind === "receipt" ? "Reading receipt…" : "Looking at your photo…");
+    try {
+      const blob = await downscaleToJpeg(file);
+      const form = new FormData();
+      form.set("image", blob, "upload.jpg");
+      form.set("kind", kind);
+      const res = await fetch("/api/ingest", { method: "POST", body: form });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatus(data.error ?? "Could not read that image.");
+        return;
+      }
+      setStatus(null);
+      setSheet({ type: "review", kind, items: data.items, note: data.note });
+    } catch {
+      setStatus("Could not read that image. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveReviewed(rows: ParsedItem[]) {
+    let failed = 0;
+    for (const r of rows) {
+      const res = await postJson("/api/items", r);
+      if (!res.ok) failed++;
+    }
+    setSheet(null);
+    setStatus(failed ? `Added ${rows.length - failed}. ${failed} could not be saved.` : `Added ${rows.length}.`);
     load();
   }
 
-  async function remove(item: Item) {
-    if (!window.confirm(`Delete ${item.name}?`)) return;
-    await fetch(`/api/items/${item.id}`, { method: "DELETE" });
-    load();
-  }
+  const projects = useMemo(() => {
+    const map = new Map<string, ProjectTotal[]>();
+    for (const t of totals) map.set(t.project, [...(map.get(t.project) ?? []), t]);
+    return [...map.entries()];
+  }, [totals]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -108,24 +126,166 @@ export default function Inventory() {
     return [...map.entries()];
   }, [visible]);
 
+  const openItem = sheet?.type === "item" ? items.find((i) => i.id === sheet.id) : undefined;
+
   return (
     <>
-      <h2>Add groceries</h2>
-      {scanning ? (
-        <Scanner onScan={onScan} onClose={() => setScanning(false)} />
-      ) : (
-        <button onClick={() => setScanning(true)} style={{ width: "100%", marginBottom: 8 }}>
-          Scan a barcode
+      <div className="toolbar">
+        <button onClick={() => setSheet({ type: "scan" })}>Scan barcode</button>
+        <button onClick={() => setSheet({ type: "add", draft: blank })}>Add by hand</button>
+        <button className="ghost" disabled={busy} onClick={() => receiptInput.current?.click()}>
+          Read receipt
         </button>
+        <button className="ghost" disabled={busy} onClick={() => photoInput.current?.click()}>
+          Photo of items
+        </button>
+      </div>
+      <input
+        ref={receiptInput}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        onChange={(e) => {
+          readImage("receipt", e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={photoInput}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        onChange={(e) => {
+          readImage("photo", e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+      {status && (
+        <p className="status" role="status">
+          {status}
+        </p>
       )}
-      {status && <p className="muted">{status}</p>}
-      <form className="card form-grid" onSubmit={add}>
+
+      <h2>Inventory ({items.length})</h2>
+      <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+      {byLocation.length === 0 && (
+        <p className="muted">{items.length ? "No matches." : "Nothing here yet. Scan a barcode or read a receipt."}</p>
+      )}
+      {byLocation.map(([loc, list]) => (
+        <section key={loc}>
+          <h2>{loc}</h2>
+          {list.map((i) => (
+            <button className="card item-row" key={i.id} onClick={() => setSheet({ type: "item", id: i.id })}>
+              <span className="grow">
+                <strong>{i.name}</strong>
+                <span className="muted block">{i.brand ?? ""}</span>
+              </span>
+              <span className={i.quantity === 0 ? "qty warn" : "qty"}>
+                {fmt(i.quantity)} {i.unit}
+              </span>
+            </button>
+          ))}
+        </section>
+      ))}
+
+      {projects.length > 0 && (
+        <>
+          <h2>Used by project</h2>
+          {projects.map(([name, rows]) => (
+            <div className="card" key={name}>
+              <strong>{name}</strong>
+              {rows.map((r) => (
+                <div className="muted" key={`${r.item_name}-${r.unit}`}>
+                  {r.item_name}: {fmt(r.total)} {r.unit}
+                </div>
+              ))}
+            </div>
+          ))}
+        </>
+      )}
+
+      {sheet?.type === "scan" && (
+        <Sheet title="Scan a barcode" onClose={close}>
+          <Scanner onScan={onScan} onClose={close} />
+        </Sheet>
+      )}
+
+      {sheet?.type === "add" && (
+        <AddSheet
+          draft={sheet.draft}
+          onClose={close}
+          onSaved={() => {
+            setSheet(null);
+            setStatus("Added.");
+            load();
+          }}
+        />
+      )}
+
+      {sheet?.type === "item" && openItem && (
+        <ItemSheet
+          item={openItem}
+          projects={projects.map(([n]) => n)}
+          onClose={close}
+          onChanged={(msg) => {
+            setSheet(null);
+            setStatus(msg ?? null);
+            load();
+          }}
+        />
+      )}
+
+      {sheet?.type === "review" && (
+        <ReviewSheet
+          title={sheet.kind === "receipt" ? "Check the receipt" : "Check the photo"}
+          items={sheet.items}
+          note={sheet.note}
+          onSave={saveReviewed}
+          onClose={close}
+        />
+      )}
+    </>
+  );
+}
+
+function AddSheet({
+  draft,
+  onClose,
+  onSaved,
+}: {
+  draft: Draft;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState(draft);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await postJson("/api/items", {
+      name: form.name,
+      brand: form.brand || null,
+      barcode: form.barcode || null,
+      quantity: Number(form.quantity),
+      unit: form.unit,
+      location: form.location,
+    });
+    if (res.ok) onSaved();
+    else setError("Could not add that. Check the name and quantity.");
+  }
+
+  return (
+    <Sheet title="Add an item" onClose={onClose}>
+      <form className="form-grid" onSubmit={submit}>
         <input
           className="full"
           placeholder="Name"
           value={form.name}
           onChange={(e) => setForm({ ...form, name: e.target.value })}
           required
+          autoFocus
         />
         <input
           placeholder="Brand"
@@ -133,7 +293,9 @@ export default function Inventory() {
           onChange={(e) => setForm({ ...form, brand: e.target.value })}
         />
         <select value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}>
-          {LOCATIONS.map((l) => <option key={l}>{l}</option>)}
+          {LOCATIONS.map((l) => (
+            <option key={l}>{l}</option>
+          ))}
         </select>
         <input
           type="number"
@@ -145,44 +307,133 @@ export default function Inventory() {
           required
         />
         <select value={form.unit} onChange={(e) => setForm({ ...form, unit: e.target.value })}>
-          {UNITS.map((u) => <option key={u}>{u}</option>)}
+          {UNITS.map((u) => (
+            <option key={u}>{u}</option>
+          ))}
         </select>
-        <button className="full" type="submit">Add to inventory</button>
+        {error && <p className="warn full">{error}</p>}
+        <button className="full" type="submit">
+          Add to inventory
+        </button>
+      </form>
+    </Sheet>
+  );
+}
+
+function ItemSheet({
+  item,
+  projects,
+  onClose,
+  onChanged,
+}: {
+  item: Item;
+  projects: string[];
+  onClose: () => void;
+  onChanged: (message?: string) => void;
+}) {
+  const [amount, setAmount] = useState("");
+  const [project, setProject] = useState("");
+  const [setTo, setSetTo] = useState(String(item.quantity));
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function use(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await postJson(`/api/items/${item.id}/use`, {
+      amount: Number(amount),
+      project: project.trim() || null,
+    });
+    if (!res.ok) return setError("Enter an amount above zero.");
+    const data = await res.json();
+    onChanged(
+      data.clamped
+        ? `You only had ${fmt(item.quantity)} ${item.unit}. ${item.name} is now at 0.`
+        : `Used ${amount} ${item.unit} of ${item.name}.`,
+    );
+  }
+
+  async function setQuantity(e: React.FormEvent) {
+    e.preventDefault();
+    const res = await postJson(`/api/items/${item.id}`, { quantity: Number(setTo) }, "PATCH");
+    if (!res.ok) return setError("Enter a quantity of zero or more.");
+    onChanged(`${item.name} set to ${setTo} ${item.unit}.`);
+  }
+
+  async function remove() {
+    await fetch(`/api/items/${item.id}`, { method: "DELETE" });
+    onChanged(`Deleted ${item.name}.`);
+  }
+
+  return (
+    <Sheet title={item.name} onClose={onClose}>
+      <p className="muted">
+        {item.brand ? `${item.brand} · ` : ""}
+        {fmt(item.quantity)} {item.unit} in the {item.location}
+      </p>
+
+      <h4>Use some</h4>
+      <form className="form-grid" onSubmit={use}>
+        <input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          placeholder={`Amount (${item.unit})`}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          required
+        />
+        <input
+          list="project-names"
+          placeholder="Project (optional)"
+          value={project}
+          onChange={(e) => setProject(e.target.value)}
+        />
+        <datalist id="project-names">
+          {projects.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+        <button className="full" type="submit">
+          Log use
+        </button>
       </form>
 
-      <h2>Inventory ({items.length})</h2>
-      <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
-      {byLocation.length === 0 && <p className="muted">Nothing here yet. Scan or add your first item.</p>}
-      {byLocation.map(([loc, list]) => (
-        <section key={loc}>
-          <h2>{loc}</h2>
-          {list.map((i) => (
-            <div className="card row" key={i.id}>
-              <div className="grow">
-                <strong>{i.name}</strong>
-                <div className="muted">
-                  {i.brand ? `${i.brand} · ` : ""}
-                  {i.quantity} {i.unit}
-                </div>
-              </div>
-              <button className="ghost" onClick={() => use(i)}>Use</button>
-              <button className="danger" onClick={() => remove(i)} aria-label={`Delete ${i.name}`}>×</button>
-            </div>
-          ))}
-        </section>
-      ))}
+      <h4>Fix the count</h4>
+      <form className="row" onSubmit={setQuantity}>
+        <input
+          className="grow"
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          value={setTo}
+          onChange={(e) => setSetTo(e.target.value)}
+          aria-label="Quantity"
+        />
+        <button className="ghost" type="submit">
+          Save
+        </button>
+      </form>
 
-      {totals.length > 0 && (
-        <>
-          <h2>Used by project</h2>
-          {totals.map((t, idx) => (
-            <div className="card" key={idx}>
-              <strong>{t.project}</strong>
-              <div className="muted">{t.item_name}: {t.total} {t.unit}</div>
-            </div>
-          ))}
-        </>
-      )}
-    </>
+      {error && <p className="warn">{error}</p>}
+
+      <div style={{ marginTop: 20 }}>
+        {confirmDelete ? (
+          <div className="row">
+            <button className="danger grow" onClick={remove}>
+              Yes, delete {item.name}
+            </button>
+            <button className="ghost" onClick={() => setConfirmDelete(false)}>
+              Keep
+            </button>
+          </div>
+        ) : (
+          <button className="danger" onClick={() => setConfirmDelete(true)}>
+            Delete item
+          </button>
+        )}
+      </div>
+    </Sheet>
   );
 }

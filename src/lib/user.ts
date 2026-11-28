@@ -1,9 +1,8 @@
 /**
- * Who is making this request. Cloudflare Access sets this header after sign-in.
- * Locally there is no header, so fall back to DEV_USER.
+ * Who is making this request. The middleware verifies the Cloudflare Access
+ * token and sets this header from it. Clients cannot set it: the middleware
+ * deletes any incoming copy.
  */
 export function currentUser(req: Request): string {
-  const email = req.headers.get("cf-access-authenticated-user-email");
-  if (email) return email;
-  return process.env.DEV_USER ?? "local";
+  return req.headers.get("x-pantry-user") ?? "unknown";
 }
