@@ -1,0 +1,193 @@
+import Database from "better-sqlite3";
+import fs from "node:fs";
+import path from "node:path";
+
+export type Item = {
+  id: number;
+  name: string;
+  brand: string | null;
+  barcode: string | null;
+  quantity: number;
+  unit: string;
+  location: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type UsageEntry = {
+  id: number;
+  item_id: number;
+  item_name: string;
+  amount: number;
+  unit: string;
+  project: string | null;
+  note: string | null;
+  user: string;
+  created_at: string;
+};
+
+export type NewItem = {
+  name: string;
+  brand?: string | null;
+  barcode?: string | null;
+  quantity: number;
+  unit?: string;
+  location?: string;
+};
+
+let db: Database.Database | null = null;
+
+export function getDb(): Database.Database {
+  if (db) return db;
+  const file =
+    process.env.DB_PATH ??
+    path.join(process.env.DATA_DIR ?? path.join(process.cwd(), "data"), "pantry.db");
+  if (file !== ":memory:") fs.mkdirSync(path.dirname(file), { recursive: true });
+  db = new Database(file);
+  db.pragma("journal_mode = WAL");
+  db.pragma("foreign_keys = ON");
+  migrate(db);
+  return db;
+}
+
+/** Test helper: drop the cached connection. */
+export function closeDb() {
+  db?.close();
+  db = null;
+}
+
+function migrate(d: Database.Database) {
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      brand TEXT,
+      barcode TEXT,
+      quantity REAL NOT NULL DEFAULT 0,
+      unit TEXT NOT NULL DEFAULT 'count',
+      location TEXT NOT NULL DEFAULT 'pantry',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_items_barcode ON items(barcode);
+
+    CREATE TABLE IF NOT EXISTS usage_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      item_id INTEGER NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+      amount REAL NOT NULL,
+      unit TEXT NOT NULL,
+      project TEXT,
+      note TEXT,
+      user TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX IF NOT EXISTS idx_usage_project ON usage_log(project);
+  `);
+}
+
+export function listItems(): Item[] {
+  return getDb().prepare("SELECT * FROM items ORDER BY location, name COLLATE NOCASE").all() as Item[];
+}
+
+export function getItem(id: number): Item | undefined {
+  return getDb().prepare("SELECT * FROM items WHERE id = ?").get(id) as Item | undefined;
+}
+
+/**
+ * Add an item. If the same barcode already exists with the same unit,
+ * the quantity is added to the existing row instead of creating a duplicate.
+ */
+export function addItem(input: NewItem): Item {
+  const d = getDb();
+  const unit = input.unit ?? "count";
+  if (input.barcode) {
+    const existing = d
+      .prepare("SELECT * FROM items WHERE barcode = ? AND unit = ?")
+      .get(input.barcode, unit) as Item | undefined;
+    if (existing) {
+      d.prepare(
+        "UPDATE items SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?",
+      ).run(input.quantity, existing.id);
+      return getItem(existing.id)!;
+    }
+  }
+  const info = d
+    .prepare(
+      "INSERT INTO items (name, brand, barcode, quantity, unit, location) VALUES (?, ?, ?, ?, ?, ?)",
+    )
+    .run(
+      input.name,
+      input.brand ?? null,
+      input.barcode ?? null,
+      input.quantity,
+      unit,
+      input.location ?? "pantry",
+    );
+  return getItem(Number(info.lastInsertRowid))!;
+}
+
+export function updateItem(
+  id: number,
+  patch: Partial<Pick<Item, "name" | "brand" | "quantity" | "unit" | "location">>,
+): Item | undefined {
+  const current = getItem(id);
+  if (!current) return undefined;
+  const next = { ...current, ...patch };
+  getDb()
+    .prepare(
+      "UPDATE items SET name=?, brand=?, quantity=?, unit=?, location=?, updated_at=datetime('now') WHERE id=?",
+    )
+    .run(next.name, next.brand, next.quantity, next.unit, next.location, id);
+  return getItem(id);
+}
+
+export function deleteItem(id: number): boolean {
+  return getDb().prepare("DELETE FROM items WHERE id = ?").run(id).changes > 0;
+}
+
+/**
+ * Record usage and subtract it from stock. Quantity never goes below zero;
+ * `clamped` tells the caller the request asked for more than was on hand.
+ */
+export function useItem(
+  id: number,
+  args: { amount: number; project?: string | null; note?: string | null; user: string },
+): { item: Item; clamped: boolean } | undefined {
+  const d = getDb();
+  const tx = d.transaction(() => {
+    const item = getItem(id);
+    if (!item) return undefined;
+    const clamped = args.amount > item.quantity;
+    const newQty = Math.max(0, item.quantity - args.amount);
+    d.prepare("UPDATE items SET quantity = ?, updated_at = datetime('now') WHERE id = ?").run(newQty, id);
+    d.prepare(
+      "INSERT INTO usage_log (item_id, amount, unit, project, note, user) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, args.amount, item.unit, args.project ?? null, args.note ?? null, args.user);
+    return { item: getItem(id)!, clamped };
+  });
+  return tx();
+}
+
+export function listUsage(opts: { project?: string; limit?: number } = {}): UsageEntry[] {
+  const limit = Math.min(opts.limit ?? 100, 500);
+  const base = `SELECT u.*, i.name AS item_name FROM usage_log u
+                JOIN items i ON i.id = u.item_id`;
+  if (opts.project) {
+    return getDb()
+      .prepare(`${base} WHERE u.project = ? ORDER BY u.id DESC LIMIT ?`)
+      .all(opts.project, limit) as UsageEntry[];
+  }
+  return getDb().prepare(`${base} ORDER BY u.id DESC LIMIT ?`).all(limit) as UsageEntry[];
+}
+
+export function projectTotals(): { project: string; item_name: string; unit: string; total: number }[] {
+  return getDb()
+    .prepare(
+      `SELECT u.project AS project, i.name AS item_name, u.unit AS unit, SUM(u.amount) AS total
+       FROM usage_log u JOIN items i ON i.id = u.item_id
+       WHERE u.project IS NOT NULL
+       GROUP BY u.project, i.name, u.unit
+       ORDER BY u.project, i.name`,
+    )
+    .all() as { project: string; item_name: string; unit: string; total: number }[];
+}

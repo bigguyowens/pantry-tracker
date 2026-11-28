@@ -1,0 +1,36 @@
+import { NextResponse } from "next/server";
+
+export const dynamic = "force-dynamic";
+
+/** Look up a barcode in Open Food Facts. Returns { found: false } on a miss. */
+export async function GET(_req: Request, ctx: { params: Promise<{ barcode: string }> }) {
+  const { barcode } = await ctx.params;
+  if (!/^\d{6,14}$/.test(barcode)) {
+    return NextResponse.json({ error: "bad barcode" }, { status: 400 });
+  }
+  try {
+    const res = await fetch(
+      `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,brands,quantity`,
+      {
+        headers: { "User-Agent": "pantry-tracker/0.1 (personal home use)" },
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!res.ok) return NextResponse.json({ found: false });
+    const data = (await res.json()) as {
+      status?: number;
+      product?: { product_name?: string; brands?: string; quantity?: string };
+    };
+    if (data.status !== 1 || !data.product?.product_name) {
+      return NextResponse.json({ found: false });
+    }
+    return NextResponse.json({
+      found: true,
+      name: data.product.product_name,
+      brand: data.product.brands?.split(",")[0]?.trim() ?? null,
+      packageSize: data.product.quantity ?? null,
+    });
+  } catch {
+    return NextResponse.json({ found: false });
+  }
+}

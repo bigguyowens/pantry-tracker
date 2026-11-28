@@ -1,0 +1,15 @@
+# Example stack for the home server. Name the stack and service in lowercase.
+# Data lives under /srv, never /home. Joins the shared tunnel network.
+services:
+  pantry:
+    image: ghcr.io/bigguyowens/pantry-tracker:latest
+    restart: unless-stopped
+    env_file: /srv/apps/pantry/.env
+    volumes:
+      - /srv/apps/pantry-data:/data
+    networks:
+      - cloudflared_default
+
+networks:
+  cloudflared_default:
+    external: true

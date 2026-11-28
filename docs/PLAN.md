@@ -1,0 +1,79 @@
+# Pantry Tracker: Build Plan
+
+A personal pantry inventory app for two users (Mike and Kelen), all on iPhone. It runs on the home server and works from anywhere.
+
+## Goals
+
+1. **Get groceries in fast.** Scan a barcode, photograph items, or photograph a receipt.
+2. **Log usage by voice.** Say "used two cups of flour on the bread project" and the app deducts it and tags the project.
+3. **Check inventory from anywhere.** Same URL on a phone or desktop, behind a login.
+
+## Decisions already made
+
+| Decision | Choice | Why |
+|---|---|---|
+| App type | Installable web app (PWA) | One codebase for iPhone and desktop. Camera and mic work in Safari standalone mode. |
+| Framework | Next.js 15, App Router, TypeScript | Matches the existing Next.js apps on the server. |
+| Database | SQLite via better-sqlite3, file in `DATA_DIR` | Two users. No separate DB service. Easy to back up. |
+| Auth | Cloudflare Access (email one-time code) | No password system to build. The app reads the `cf-access-authenticated-user-email` header. |
+| Barcode scanning | `@zxing/browser` | Safari has no `BarcodeDetector`. |
+| Product lookup | Open Food Facts API | Free, no key. |
+| Receipts and photos (Phase 2) | Claude API vision, structured JSON out | Reads messy receipts better than classic OCR. |
+| Voice (Phase 3) | Record audio in the app, transcribe on the server, parse with Claude | Safari's built-in speech recognition is unreliable. |
+| Hosting | Docker image on GHCR, auto-deployed by Watchtower | Server contract is in `CLAUDE.md`. |
+
+## Data model
+
+- `items`: id, name, brand, barcode, quantity (REAL), unit, location, timestamps.
+- `usage_log`: id, item_id, amount, unit, project, note, user (email), created_at.
+
+Rule: a repeat scan of the same barcode in the same unit adds to the existing row.
+
+**Units are the hard part.** Phase 1 stores one unit per item and requires usage in that unit. Phase 3 adds conversions (cup to tbsp, oz to lb, g to kg) so "used 3 tablespoons" works against an item stored in cups. Design the conversion table before building voice.
+
+## Phases
+
+### Phase 1: Core (done in the initial commit)
+- Add item by form or barcode scan with Open Food Facts lookup.
+- Inventory list grouped by location, search, delete.
+- "Use" action that subtracts stock and logs the project.
+- Per-project usage totals.
+- Dockerfile, GHCR workflow, PWA manifest and icons.
+
+**Left to verify on a real phone:** camera permission prompt, scanning in Safari standalone mode, Add to Home Screen.
+
+### Phase 2: Photos and receipts
+- `POST /api/ingest/receipt`: accepts an image, calls Claude vision, returns `[{name, quantity, unit, confidence}]`.
+- `POST /api/ingest/photo`: same shape for a photo of items on the counter.
+- Review screen: show the parsed list, let the user fix names and quantities, then save. Never auto-save.
+- Downscale images in the browser to about 1600px on the long edge before upload.
+- Env: `ANTHROPIC_API_KEY`.
+
+### Phase 3: Voice and units
+- Mic button records audio (MediaRecorder). `POST /api/voice` transcribes it.
+- Claude parses the text into `{item, amount, unit, project}` against the current inventory list. Fuzzy-match item names ("the flour" to "King Arthur Flour").
+- Confirm screen before deducting: "Use 2 cup of Flour for bread?"
+- Unit conversion table with tests.
+- Siri Shortcut that dictates and posts to the same endpoint, for hands-free use.
+- A project view: totals per project, per item, over time.
+
+### Phase 4: Nice to have
+- Low-stock list and a shopping list.
+- Expiration dates.
+- Restock suggestions from usage rate.
+- Nightly SQLite backup to a second location.
+
+## Deploy contract (home server)
+
+- Public hostname is a subdomain on `treemud.dev`. Added at deploy time, not in code.
+- Image: `ghcr.io/bigguyowens/pantry-tracker:latest`. Pushes to `main` build it. Watchtower redeploys within about 5 minutes.
+- Data bind mount: `/srv/apps/pantry-data` to `/data`. Env file: `/srv/apps/pantry/.env`.
+- Gate the hostname with a Cloudflare Access email allow-list (Mike and Kelen).
+- Example stack: `docker-compose.example.yml`.
+
+## Definition of done per phase
+
+- `npm run lint`, `npm test`, and `npm run build` all pass.
+- New behavior has tests where logic is involved (DB, parsing, unit conversion).
+- Any new env var is added to `.env.example`.
+- Tried once on an iPhone in Safari, installed to the Home Screen.
