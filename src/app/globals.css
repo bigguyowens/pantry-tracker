@@ -2,7 +2,7 @@
   --ink: #14171c;
   --paper: #ffffff;
   --wash: #eef0f3;
-  --tag: #f4d24a;
+  --tag: #44648f;
   --muted: #565e69;
   --line: #c9ced6;
   --danger: #c8102e;
@@ -71,7 +71,7 @@ button {
   font-weight: 700; cursor: pointer;
 }
 button.ghost { background: #fff; color: var(--ink); }
-button.primary { background: var(--tag); color: var(--ink); font-weight: 800; }
+button.primary { background: var(--tag); border-color: var(--tag); color: #fff; font-weight: 800; }
 button.danger { background: #fff; color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: 0.45; cursor: default; }
 

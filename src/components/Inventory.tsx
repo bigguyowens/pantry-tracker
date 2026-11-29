@@ -170,7 +170,7 @@ export default function Inventory() {
     <>
       <button className="primary scan" onClick={() => setSheet({ type: "scan" })}>
         <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
-          <g fill="#14171c">
+          <g fill="#fff">
             <rect x="0" y="0" width="4" height="26" />
             <rect x="7" y="0" width="2" height="26" />
             <rect x="12" y="0" width="5" height="26" />
