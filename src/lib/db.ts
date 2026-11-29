@@ -82,7 +82,60 @@ function migrate(d: Database.Database) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_usage_project ON usage_log(project);
+
+    CREATE TABLE IF NOT EXISTS products (
+      barcode TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      brand TEXT,
+      unit TEXT NOT NULL DEFAULT 'count',
+      location TEXT NOT NULL DEFAULT 'pantry',
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
+}
+
+export type Product = {
+  barcode: string;
+  name: string;
+  brand: string | null;
+  unit: string;
+  location: string;
+};
+
+/**
+ * Digits only, no leading zeros, so a UPC-A scan and the same code read as
+ * EAN-13 are one product. Returns null if it is too short to be a barcode.
+ */
+export function normalizeBarcode(code: string | null | undefined): string | null {
+  const digits = (code ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  return digits.length >= 6 ? digits : null;
+}
+
+/** Save what the user called a barcode, so the next scan finds it. Last save wins. */
+export function rememberProduct(p: {
+  barcode: string;
+  name: string;
+  brand?: string | null;
+  unit?: string;
+  location?: string;
+}) {
+  const code = normalizeBarcode(p.barcode);
+  if (!code) return;
+  getDb()
+    .prepare(
+      `INSERT INTO products (barcode, name, brand, unit, location) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(barcode) DO UPDATE SET name = excluded.name, brand = excluded.brand,
+         unit = excluded.unit, location = excluded.location, updated_at = datetime('now')`,
+    )
+    .run(code, p.name, p.brand ?? null, p.unit ?? "count", p.location ?? "pantry");
+}
+
+export function findProduct(barcode: string): Product | undefined {
+  const code = normalizeBarcode(barcode);
+  if (!code) return undefined;
+  return getDb().prepare("SELECT barcode, name, brand, unit, location FROM products WHERE barcode = ?").get(code) as
+    | Product
+    | undefined;
 }
 
 export function listItems(): Item[] {
@@ -100,10 +153,13 @@ export function getItem(id: number): Item | undefined {
 export function addItem(input: NewItem): Item {
   const d = getDb();
   const unit = input.unit ?? "count";
-  if (input.barcode) {
+  const code = normalizeBarcode(input.barcode);
+  if (code) {
+    rememberProduct({ barcode: code, name: input.name, brand: input.brand, unit, location: input.location });
+    // ltrim so the same product scanned as UPC-A or EAN-13 merges into one row.
     const existing = d
-      .prepare("SELECT * FROM items WHERE barcode = ? AND unit = ?")
-      .get(input.barcode, unit) as Item | undefined;
+      .prepare("SELECT * FROM items WHERE ltrim(barcode, '0') = ? AND unit = ?")
+      .get(code, unit) as Item | undefined;
     if (existing) {
       d.prepare(
         "UPDATE items SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?",

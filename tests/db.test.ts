@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { addItem, closeDb, listUsage, projectTotals, useItem } from "../src/lib/db";
+import {
+  addItem,
+  closeDb,
+  findProduct,
+  listUsage,
+  normalizeBarcode,
+  projectTotals,
+  useItem,
+} from "../src/lib/db";
 
 beforeEach(() => {
   process.env.DB_PATH = ":memory:";
@@ -40,5 +48,49 @@ describe("inventory", () => {
 
   it("returns undefined for an unknown item", () => {
     expect(useItem(999, { amount: 1, user: "mike" })).toBeUndefined();
+  });
+});
+
+describe("remembered products", () => {
+  it("remembers the name, brand, unit, and location of a scanned item", () => {
+    addItem({ name: "Creamy peanut butter", brand: "Jif", barcode: "051500255162", quantity: 1, unit: "count", location: "pantry" });
+    expect(findProduct("051500255162")).toEqual({
+      barcode: "51500255162",
+      name: "Creamy peanut butter",
+      brand: "Jif",
+      unit: "count",
+      location: "pantry",
+    });
+  });
+
+  it("finds a product whether it is scanned as UPC-A or EAN-13", () => {
+    addItem({ name: "Oats", barcode: "012345678905", quantity: 1 });
+    expect(findProduct("0012345678905")?.name).toBe("Oats");
+    expect(findProduct("012345678905")?.name).toBe("Oats");
+  });
+
+  it("uses the latest name when you correct it", () => {
+    addItem({ name: "Mystery tin", barcode: "999999999999", quantity: 1 });
+    addItem({ name: "Chickpeas", barcode: "999999999999", quantity: 1, unit: "oz" });
+    expect(findProduct("999999999999")?.name).toBe("Chickpeas");
+    expect(findProduct("999999999999")?.unit).toBe("oz");
+  });
+
+  it("merges the same product scanned as UPC-A and EAN-13 into one row", () => {
+    const a = addItem({ name: "Rice", barcode: "012345678905", quantity: 1, unit: "lb" });
+    const b = addItem({ name: "Rice", barcode: "0012345678905", quantity: 2, unit: "lb" });
+    expect(b.id).toBe(a.id);
+    expect(b.quantity).toBe(3);
+  });
+
+  it("does not remember items without a barcode", () => {
+    addItem({ name: "Loose lemons", quantity: 3 });
+    expect(findProduct("123456")).toBeUndefined();
+  });
+
+  it("normalizes barcodes", () => {
+    expect(normalizeBarcode("0012-3456 78905")).toBe("12345678905");
+    expect(normalizeBarcode("123")).toBeNull();
+    expect(normalizeBarcode(null)).toBeNull();
   });
 });

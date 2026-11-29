@@ -7,7 +7,7 @@ export class VisionNotConfigured extends Error {
   }
 }
 
-export type IngestKind = "receipt" | "photo";
+export type IngestKind = "receipt" | "photo" | "label";
 
 const PROMPTS: Record<IngestKind, string> = {
   receipt:
@@ -20,6 +20,11 @@ const PROMPTS: Record<IngestKind, string> = {
     "This is a photo of groceries or pantry shelves. List each distinct product you can clearly identify, with a count. " +
     "Include the brand only when you can read it on the package. Do not guess at items you cannot see clearly. " +
     "If you cannot identify anything, return no items and say why in the note.",
+  label:
+    "This is a photo of the front of one grocery product package. Return exactly one item: " +
+    "the product name as a shopper would write it, without marketing words (for example 'Creamy peanut butter'), " +
+    "and the brand if you can read it. Use quantity 1 and unit count. " +
+    "If you cannot read a product name, return no items and say why in the note.",
 };
 
 const TOOL = {

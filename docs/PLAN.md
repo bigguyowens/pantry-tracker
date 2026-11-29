@@ -42,6 +42,8 @@ Rule: a repeat scan of the same barcode in the same unit adds to the existing ro
 
 UI pass done: inventory first, bottom sheets instead of browser pop-ups, one card per project.
 
+Remembered scans: every item added with a barcode is saved in the `products` table (name, brand, unit, location). `/api/lookup` checks it before Open Food Facts, so a product you named once is found on every later scan. On a miss, the add form offers an opt-in "Take a picture of the label" button (`kind=label` on `/api/ingest`). It fills the form only; nothing is saved until Add.
+
 **Left to verify on a real phone:** camera permission prompt, scanning in Safari standalone mode, Add to Home Screen.
 
 ### Phase 2: Photos and receipts (built, not yet tried with a real key)

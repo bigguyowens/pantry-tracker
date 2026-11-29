@@ -26,7 +26,7 @@ const blank: Draft = { name: "", brand: "", barcode: "", quantity: "1", unit: "c
 type SheetState =
   | null
   | { type: "scan" }
-  | { type: "add"; draft: Draft }
+  | { type: "add"; draft: Draft; lookup?: "missed" | "failed" }
   | { type: "item"; id: number }
   | { type: "review"; kind: "receipt" | "photo"; items: ParsedItem[]; note: string | null };
 
@@ -63,14 +63,25 @@ export default function Inventory() {
     setStatus(`Looking up ${code}…`);
     try {
       const data = await (await fetch(`/api/lookup/${code}`)).json();
-      setSheet({
-        type: "add",
-        draft: { ...blank, barcode: code, name: data.found ? data.name : "", brand: data.found ? (data.brand ?? "") : "" },
-      });
-      setStatus(data.found ? null : "Not in the database. Type the name in.");
+      setStatus(null);
+      if (data.found) {
+        setSheet({
+          type: "add",
+          draft: {
+            ...blank,
+            barcode: code,
+            name: data.name,
+            brand: data.brand ?? "",
+            unit: data.unit ?? blank.unit,
+            location: data.location ?? blank.location,
+          },
+        });
+      } else {
+        setSheet({ type: "add", draft: { ...blank, barcode: code }, lookup: data.lookupFailed ? "failed" : "missed" });
+      }
     } catch {
-      setSheet({ type: "add", draft: { ...blank, barcode: code } });
-      setStatus("Lookup failed. Type the name in.");
+      setStatus(null);
+      setSheet({ type: "add", draft: { ...blank, barcode: code }, lookup: "failed" });
     }
   }
 
@@ -215,6 +226,7 @@ export default function Inventory() {
       {sheet?.type === "add" && (
         <AddSheet
           draft={sheet.draft}
+          lookup={sheet.lookup}
           onClose={close}
           onSaved={() => {
             setSheet(null);
@@ -252,15 +264,50 @@ export default function Inventory() {
 
 function AddSheet({
   draft,
+  lookup,
   onClose,
   onSaved,
 }: {
   draft: Draft;
+  lookup?: "missed" | "failed";
   onClose: () => void;
   onSaved: () => void;
 }) {
   const [form, setForm] = useState(draft);
   const [error, setError] = useState<string | null>(null);
+  const [labelBusy, setLabelBusy] = useState(false);
+  const [labelNote, setLabelNote] = useState<string | null>(null);
+  const labelInput = useRef<HTMLInputElement>(null);
+
+  // Only runs when the user taps the button. Fills the form; nothing is saved until Add.
+  async function readLabel(file: File | undefined) {
+    if (!file) return;
+    setLabelBusy(true);
+    setLabelNote(null);
+    try {
+      const blob = await downscaleToJpeg(file);
+      const body = new FormData();
+      body.set("image", blob, "label.jpg");
+      body.set("kind", "label");
+      const res = await fetch("/api/ingest", { method: "POST", body });
+      const data = await res.json();
+      if (!res.ok) {
+        setLabelNote(data.error ?? "Could not read that label. Type the name in.");
+        return;
+      }
+      const first = data.items?.[0] as ParsedItem | undefined;
+      if (!first) {
+        setLabelNote(data.note ?? "Could not read a name. Type it in.");
+        return;
+      }
+      setForm((f) => ({ ...f, name: first.name, brand: first.brand ?? f.brand }));
+      setLabelNote("Filled in from the label. Check it before adding.");
+    } catch {
+      setLabelNote("Could not read that label. Type the name in.");
+    } finally {
+      setLabelBusy(false);
+    }
+  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -278,6 +325,29 @@ function AddSheet({
 
   return (
     <Sheet title="Add an item" onClose={onClose}>
+      {lookup && (
+        <div className="status">
+          <p style={{ margin: "0 0 8px" }}>
+            {lookup === "missed" ? "That barcode isn't in the database yet." : "Could not reach the database."} Type the
+            name in, or take a picture of the label. Either way, the next scan will remember it.
+          </p>
+          <button className="ghost" type="button" disabled={labelBusy} onClick={() => labelInput.current?.click()}>
+            {labelBusy ? "Reading label…" : "Take a picture of the label"}
+          </button>
+          {labelNote && <p className="muted" style={{ margin: "8px 0 0" }}>{labelNote}</p>}
+          <input
+            ref={labelInput}
+            type="file"
+            accept="image/*"
+            capture="environment"
+            hidden
+            onChange={(e) => {
+              readLabel(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+        </div>
+      )}
       <form className="form-grid" onSubmit={submit}>
         <input
           className="full"

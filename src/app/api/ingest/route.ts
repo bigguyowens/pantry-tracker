@@ -12,8 +12,8 @@ export async function POST(req: Request) {
   const file = form?.get("image");
   const kind = form?.get("kind");
 
-  if (!(file instanceof File) || (kind !== "receipt" && kind !== "photo")) {
-    return NextResponse.json({ error: "Send an image and a kind (receipt or photo)." }, { status: 400 });
+  if (!(file instanceof File) || (kind !== "receipt" && kind !== "photo" && kind !== "label")) {
+    return NextResponse.json({ error: "Send an image and a kind (receipt, photo, or label)." }, { status: 400 });
   }
   if (!TYPES.has(file.type)) {
     return NextResponse.json({ error: "Use a JPEG, PNG, WebP, or GIF image." }, { status: 415 });

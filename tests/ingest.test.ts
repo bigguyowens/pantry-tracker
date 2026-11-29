@@ -85,6 +85,15 @@ describe("parseGroceryImage", () => {
     ).rejects.toThrow("status 429");
   });
 
+  it("asks for a single product when reading a package label", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const fetchImpl = ok({ items: [{ name: "Creamy peanut butter", brand: "Jif", quantity: 1, unit: "count" }] });
+    const out = await parseGroceryImage({ imageBase64: "AAAA", mediaType: "image/jpeg", kind: "label", fetchImpl });
+    expect(out.items[0]).toMatchObject({ name: "Creamy peanut butter", brand: "Jif" });
+    const body = JSON.parse((fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body);
+    expect(body.messages[0].content[1].text).toMatch(/front of one grocery product package/);
+  });
+
   it("returns a note when the model answers in text instead of the tool", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
     const fetchImpl = vi.fn().mockResolvedValue({
