@@ -8,6 +8,7 @@ import ReviewSheet from "./ReviewSheet";
 import Scanner from "./Scanner";
 import Sheet from "./Sheet";
 import Thumb from "./Thumb";
+import { emptyWedge, wedgeKey, type Wedge } from "@/lib/wedge";
 
 type Item = {
   id: number;
@@ -78,6 +79,23 @@ export default function Inventory() {
   }, [load]);
 
   const close = useCallback(() => setSheet(null), []);
+
+  // A handheld USB scanner types the digits and presses Enter. Catch that anywhere on the
+  // page, unless a form field has focus or a sheet is open.
+  const onScanRef = useRef<(code: string) => void>(() => {});
+  const sheetOpenRef = useRef(false);
+  useEffect(() => {
+    let state: Wedge = emptyWedge;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (sheetOpenRef.current || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const r = wedgeKey(state, e.key, Date.now());
+      state = r.state;
+      if (r.code) onScanRef.current(r.code);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   async function onScan(code: string) {
     setSheet(null);
@@ -164,6 +182,9 @@ export default function Inventory() {
     return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
   }, [visible]);
 
+  onScanRef.current = onScan;
+  sheetOpenRef.current = sheet !== null;
+
   const openItem = sheet?.type === "item" ? items.find((i) => i.id === sheet.id) : undefined;
 
   return (
@@ -214,6 +235,7 @@ export default function Inventory() {
           e.target.value = "";
         }}
       />
+      <p className="muted wide-only">Handheld scanner ready. Point it at a barcode and pull the trigger.</p>
       {status && (
         <p className="status" role="status">
           {status}

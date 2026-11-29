@@ -16,6 +16,7 @@
   --aisle: var(--other);
 
   --r: 4px;
+  --pad: 16px;
 }
 
 [data-loc="pantry"] { --aisle: var(--pantry); }
@@ -46,7 +47,7 @@ body {
 .masthead svg { flex: none; }
 h1 { margin: 0; font-size: 30px; font-weight: 900; font-stretch: 125%; letter-spacing: -0.01em; line-height: 1; }
 
-main { max-width: 720px; margin: 0 auto; padding: 16px 16px 48px; }
+main { max-width: 720px; margin: 0 auto; padding: 16px var(--pad) 48px; }
 h2 { margin: 0; font-size: 22px; font-weight: 900; font-stretch: 125%; line-height: 1.1; }
 h3 { margin: 0; font-size: 22px; font-weight: 900; font-stretch: 125%; line-height: 1.1; }
 h4 { margin: 20px 0 8px; font-size: 16px; font-weight: 800; }
@@ -94,7 +95,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .aisle {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: var(--aisle); color: #fff;
-  margin: 28px -16px 0; padding: 10px 16px;
+  margin: 28px calc(-1 * var(--pad)) 0; padding: 10px var(--pad);
 }
 .aisle .count {
   font-size: 16px; font-weight: 900; font-stretch: 125%; line-height: 1; font-variant-numeric: tabular-nums;
@@ -155,3 +156,25 @@ video { width: 100%; border-radius: var(--r); background: #000; max-height: 50vh
 .review-row { display: grid; gap: 8px; }
 .review-grid { display: grid; grid-template-columns: 1fr 1fr 1fr 48px; gap: 8px; }
 .review-grid button { padding: 0; }
+
+.wide-only { display: none; margin: 10px 0 0; }
+
+/* iPad and other wide screens: roomier, two columns of items, centered sheets */
+@media (min-width: 820px) {
+  :root { --pad: 28px; }
+  .masthead-inner, main { max-width: 1100px; }
+  .masthead { padding-left: var(--pad); padding-right: var(--pad); }
+  .wide-only { display: block; }
+  .scan { min-height: 76px; font-size: 24px; }
+  .toolbar button { font-size: 16px; padding: 12px; }
+  main section[data-loc] { display: grid; grid-template-columns: 1fr 1fr; column-gap: 2px; align-items: start; }
+  main section[data-loc] > .aisle { grid-column: 1 / -1; }
+  .item-row { width: auto; margin: 0 0 2px; padding: 8px 16px; min-height: 66px; }
+  .item-row strong { font-size: 18px; }
+  .qty .num { font-size: 26px; }
+  .thumb { width: 52px; height: 52px; }
+  .item-row { grid-template-columns: 52px 1fr auto; }
+  .project { margin: 0 0 2px; }
+  .sheet-backdrop { align-items: center; }
+  .sheet { max-width: 560px; max-height: 86vh; border-top-width: 10px; padding: 20px 24px 24px; }
+}
