@@ -2,17 +2,17 @@
   --ink: #14171c;
   --paper: #ffffff;
   --wash: #eef0f3;
-  --tag: #ffd60a;
+  --tag: #f4d24a;
   --muted: #565e69;
   --line: #c9ced6;
   --danger: #c8102e;
   --focus: #1f6bff;
 
-  --pantry: #e8431b;
-  --fridge: #1f6bff;
-  --freezer: #007c99;
-  --garage: #7b3ff2;
-  --other: #14171c;
+  --pantry: #d9694a;
+  --fridge: #5a82c8;
+  --freezer: #3f8f9e;
+  --garage: #8a72c4;
+  --other: #3b424c;
   --aisle: var(--other);
 
   --r: 4px;
@@ -92,27 +92,30 @@ button:disabled { opacity: 0.45; cursor: default; }
 
 /* Aisles: one solid bar per storage place, like a sign over a shelf */
 .aisle {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   background: var(--aisle); color: #fff;
   margin: 28px -16px 0; padding: 10px 16px;
 }
-.aisle .count { font-size: 15px; font-weight: 700; font-stretch: 100%; opacity: 0.95; }
+.aisle .count {
+  font-size: 16px; font-weight: 900; font-stretch: 125%; line-height: 1; font-variant-numeric: tabular-nums;
+  background: rgba(255, 255, 255, 0.24); padding: 4px 9px; border-radius: var(--r);
+}
 
 .item-row {
-  display: grid; grid-template-columns: 56px 1fr auto; align-items: center; gap: 12px;
-  width: calc(100% + 32px); margin: 0 -16px 2px; padding: 10px 16px; min-height: 76px;
+  display: grid; grid-template-columns: 44px 1fr auto; align-items: center; gap: 12px;
+  width: calc(100% + 32px); margin: 0 -16px 2px; padding: 6px 16px; min-height: 58px;
   background: #fff; color: var(--ink); border: 0; border-radius: 0; text-align: left; font-weight: 400;
 }
-.item-row strong { font-weight: 700; font-size: 17px; line-height: 1.2; display: block; overflow-wrap: anywhere; }
+.item-row strong { font-weight: 700; font-size: 16px; line-height: 1.2; display: block; overflow-wrap: anywhere; }
 
 .qty { text-align: right; line-height: 1; }
-.qty .num { display: block; font-size: 28px; font-weight: 800; font-variant-numeric: tabular-nums; }
-.qty .unit { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.qty .num { display: block; font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.qty .unit { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
 .qty.out .num { color: var(--danger); }
 
 /* Product photo, or an initial on a tint of the aisle color */
 .thumb {
-  width: 56px; height: 56px; border-radius: var(--r); flex: none;
+  width: 44px; height: 44px; border-radius: var(--r); flex: none;
   object-fit: contain; background: #fff; border: 1px solid #e1e4e8; padding: 2px;
 }
 .thumb-initial {
