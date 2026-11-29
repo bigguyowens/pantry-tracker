@@ -11,6 +11,13 @@ const NewItemSchema = z.object({
   quantity: z.number().min(0).default(1),
   unit: z.string().trim().min(1).max(20).default("count"),
   location: z.string().trim().min(1).max(40).default("pantry"),
+  // Product photos come from Open Food Facts only.
+  image_url: z
+    .string()
+    .url()
+    .max(500)
+    .refine((u) => /^https:\/\/([a-z0-9-]+\.)*openfoodfacts\.org\//i.test(u))
+    .nullish(),
 });
 
 export async function GET() {

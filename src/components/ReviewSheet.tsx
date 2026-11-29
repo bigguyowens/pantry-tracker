@@ -53,7 +53,7 @@ export default function ReviewSheet({
 
   return (
     <Sheet title={title} onClose={onClose}>
-      {note && <p className="muted">{note}</p>}
+      {note && <p className="status">{note}</p>}
       {rows.length === 0 && <p className="muted">Nothing was found. Try a clearer, closer photo.</p>}
       {rows.map((r) => (
         <div className="card review-row" key={r.key}>
@@ -97,6 +97,7 @@ export default function ReviewSheet({
         </div>
       ))}
       <button
+        className="primary"
         style={{ width: "100%", marginTop: 8 }}
         disabled={saving || valid.length === 0}
         onClick={save}

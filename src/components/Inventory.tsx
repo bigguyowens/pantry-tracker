@@ -7,6 +7,7 @@ import type { ParsedItem } from "@/lib/ingest";
 import ReviewSheet from "./ReviewSheet";
 import Scanner from "./Scanner";
 import Sheet from "./Sheet";
+import Thumb from "./Thumb";
 
 type Item = {
   id: number;
@@ -16,12 +17,29 @@ type Item = {
   quantity: number;
   unit: string;
   location: string;
+  image_url: string | null;
 };
 
 type ProjectTotal = { project: string; item_name: string; unit: string; total: number };
 
-type Draft = { name: string; brand: string; barcode: string; quantity: string; unit: string; location: string };
-const blank: Draft = { name: "", brand: "", barcode: "", quantity: "1", unit: "count", location: "pantry" };
+type Draft = {
+  name: string;
+  brand: string;
+  barcode: string;
+  quantity: string;
+  unit: string;
+  location: string;
+  imageUrl: string;
+};
+const blank: Draft = {
+  name: "",
+  brand: "",
+  barcode: "",
+  quantity: "1",
+  unit: "count",
+  location: "pantry",
+  imageUrl: "",
+};
 
 type SheetState =
   | null
@@ -31,6 +49,9 @@ type SheetState =
   | { type: "review"; kind: "receipt" | "photo"; items: ParsedItem[]; note: string | null };
 
 const fmt = (n: number) => String(Math.round(n * 100) / 100);
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+// A bare lowercase "l" reads as a stray bar next to a big number.
+const unitLabel = (u: string) => (u === "l" ? "L" : u);
 
 async function postJson(url: string, body: unknown, method = "POST") {
   return fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -74,6 +95,7 @@ export default function Inventory() {
             brand: data.brand ?? "",
             unit: data.unit ?? blank.unit,
             location: data.location ?? blank.location,
+            imageUrl: data.imageUrl ?? "",
           },
         });
       } else {
@@ -134,16 +156,35 @@ export default function Inventory() {
   const byLocation = useMemo(() => {
     const map = new Map<string, Item[]>();
     for (const i of visible) map.set(i.location, [...(map.get(i.location) ?? []), i]);
-    return [...map.entries()];
+    // Fixed aisle order, not alphabetical. Unknown places go last.
+    const rank = (l: string) => {
+      const n = (LOCATIONS as readonly string[]).indexOf(l);
+      return n === -1 ? LOCATIONS.length : n;
+    };
+    return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
   }, [visible]);
 
   const openItem = sheet?.type === "item" ? items.find((i) => i.id === sheet.id) : undefined;
 
   return (
     <>
+      <button className="primary scan" onClick={() => setSheet({ type: "scan" })}>
+        <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
+          <g fill="#14171c">
+            <rect x="0" y="0" width="4" height="26" />
+            <rect x="7" y="0" width="2" height="26" />
+            <rect x="12" y="0" width="5" height="26" />
+            <rect x="20" y="0" width="2" height="26" />
+            <rect x="25" y="0" width="3" height="26" />
+            <rect x="31" y="0" width="3" height="26" />
+          </g>
+        </svg>
+        Scan barcode
+      </button>
       <div className="toolbar">
-        <button onClick={() => setSheet({ type: "scan" })}>Scan barcode</button>
-        <button onClick={() => setSheet({ type: "add", draft: blank })}>Add by hand</button>
+        <button className="ghost" onClick={() => setSheet({ type: "add", draft: blank })}>
+          Add by hand
+        </button>
         <button className="ghost" disabled={busy} onClick={() => receiptInput.current?.click()}>
           Read receipt
         </button>
@@ -179,22 +220,40 @@ export default function Inventory() {
         </p>
       )}
 
-      <h2>Inventory ({items.length})</h2>
-      <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} />
+      <input
+        className="find"
+        placeholder="Search the shelves"
+        aria-label="Search the shelves"
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+      />
+      {items.length > 0 && (
+        <p className="muted summary">
+          {items.length} {items.length === 1 ? "item" : "items"} in {byLocation.length}{" "}
+          {byLocation.length === 1 ? "place" : "places"}
+        </p>
+      )}
       {byLocation.length === 0 && (
-        <p className="muted">{items.length ? "No matches." : "Nothing here yet. Scan a barcode or read a receipt."}</p>
+        <p className="muted">
+          {items.length ? "No matches." : "Nothing on the shelves yet. Scan a barcode or read a receipt."}
+        </p>
       )}
       {byLocation.map(([loc, list]) => (
-        <section key={loc}>
-          <h2>{loc}</h2>
+        <section key={loc} data-loc={loc}>
+          <h2 className="aisle">
+            <span>{cap(loc)}</span>
+            <span className="count">{list.length}</span>
+          </h2>
           {list.map((i) => (
-            <button className="card item-row" key={i.id} onClick={() => setSheet({ type: "item", id: i.id })}>
-              <span className="grow">
+            <button className="item-row" key={i.id} data-loc={i.location} onClick={() => setSheet({ type: "item", id: i.id })}>
+              <Thumb name={i.name} src={i.image_url} loc={i.location} />
+              <span>
                 <strong>{i.name}</strong>
-                <span className="muted block">{i.brand ?? ""}</span>
+                {i.brand && <span className="muted block">{i.brand}</span>}
               </span>
-              <span className={i.quantity === 0 ? "qty warn" : "qty"}>
-                {fmt(i.quantity)} {i.unit}
+              <span className={i.quantity === 0 ? "qty out" : "qty"}>
+                <span className="num">{fmt(i.quantity)}</span>
+                <span className="unit">{unitLabel(i.unit)}</span>
               </span>
             </button>
           ))}
@@ -202,19 +261,24 @@ export default function Inventory() {
       ))}
 
       {projects.length > 0 && (
-        <>
-          <h2>Used by project</h2>
+        <section data-loc="other">
+          <h2 className="aisle">
+            <span>Used by project</span>
+          </h2>
           {projects.map(([name, rows]) => (
-            <div className="card" key={name}>
+            <div className="project" key={name}>
               <strong>{name}</strong>
               {rows.map((r) => (
                 <div className="muted" key={`${r.item_name}-${r.unit}`}>
-                  {r.item_name}: {fmt(r.total)} {r.unit}
+                  <span>{r.item_name}</span>
+                  <span>
+                    {fmt(r.total)} {r.unit}
+                  </span>
                 </div>
               ))}
             </div>
           ))}
-        </>
+        </section>
       )}
 
       {sheet?.type === "scan" && (
@@ -315,6 +379,7 @@ function AddSheet({
       name: form.name,
       brand: form.brand || null,
       barcode: form.barcode || null,
+      image_url: form.imageUrl || null,
       quantity: Number(form.quantity),
       unit: form.unit,
       location: form.location,
@@ -382,7 +447,7 @@ function AddSheet({
           ))}
         </select>
         {error && <p className="warn full">{error}</p>}
-        <button className="full" type="submit">
+        <button className="full primary" type="submit">
           Add to inventory
         </button>
       </form>
@@ -435,11 +500,14 @@ function ItemSheet({
   }
 
   return (
-    <Sheet title={item.name} onClose={onClose}>
-      <p className="muted">
-        {item.brand ? `${item.brand} · ` : ""}
-        {fmt(item.quantity)} {item.unit} in the {item.location}
-      </p>
+    <Sheet title={item.name} aisle={item.location} onClose={onClose}>
+      <div className="sheet-lead">
+        <Thumb name={item.name} src={item.image_url} loc={item.location} />
+        <p className="muted" style={{ margin: 0 }}>
+          {item.brand ? `${item.brand} · ` : ""}
+          {fmt(item.quantity)} {unitLabel(item.unit)} in the {item.location}
+        </p>
+      </div>
 
       <h4>Use some</h4>
       <form className="form-grid" onSubmit={use}>
@@ -464,7 +532,7 @@ function ItemSheet({
             <option key={p} value={p} />
           ))}
         </datalist>
-        <button className="full" type="submit">
+        <button className="full primary" type="submit">
           Log use
         </button>
       </form>

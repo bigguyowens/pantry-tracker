@@ -16,9 +16,17 @@ describe("barcode lookup", () => {
   it("answers from saved products without calling Open Food Facts", async () => {
     const fetchSpy = vi.fn();
     vi.stubGlobal("fetch", fetchSpy);
-    addItem({ name: "Chickpeas", brand: "Goya", barcode: "041331124560", quantity: 1, unit: "oz", location: "pantry" });
+    addItem({
+      name: "Chickpeas",
+      brand: "Goya",
+      barcode: "041331124560",
+      quantity: 1,
+      unit: "oz",
+      location: "pantry",
+      image_url: "https://images.openfoodfacts.org/c.jpg",
+    });
     const body = await (await call("041331124560")).json();
-    expect(body).toMatchObject({ found: true, source: "saved", name: "Chickpeas", brand: "Goya", unit: "oz" });
+    expect(body).toMatchObject({ found: true, source: "saved", name: "Chickpeas", brand: "Goya", unit: "oz", imageUrl: "https://images.openfoodfacts.org/c.jpg" });
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
@@ -27,11 +35,14 @@ describe("barcode lookup", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ status: 1, product: { product_name: "Oat milk", brands: "Oatly, Other" } }),
+        json: async () => ({
+          status: 1,
+          product: { product_name: "Oat milk", brands: "Oatly, Other", image_front_small_url: "https://images.openfoodfacts.org/o.jpg" },
+        }),
       }),
     );
     const body = await (await call("7394376616228")).json();
-    expect(body).toMatchObject({ found: true, source: "openfoodfacts", name: "Oat milk", brand: "Oatly" });
+    expect(body).toMatchObject({ found: true, source: "openfoodfacts", name: "Oat milk", brand: "Oatly", imageUrl: "https://images.openfoodfacts.org/o.jpg" });
   });
 
   it("reports a miss", async () => {

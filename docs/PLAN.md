@@ -47,7 +47,9 @@ Remembered scans: every item added with a barcode is saved in the `products` tab
 **Left to verify on a real phone:** camera permission prompt, scanning in Safari standalone mode, Add to Home Screen.
 
 ### Phase 2: Photos and receipts (built, not yet tried with a real key)
-- `POST /api/ingest` takes an image and a kind (`receipt` or `photo`), calls Claude with a forced tool call, and returns `{items, note}`. It saves nothing.
+- `POST /api/ingest` takes an image and a kind (`receipt` or `photo`), calls Claude with automatic tool choice (Sonnet 5.5 rejects a forced `tool_choice`, so the prompt asks for the tool), and returns `{items, note}`. It saves nothing. A third kind, `label`, reads one product label to fill the Add form after a barcode miss.
+- Scans are remembered in a `products` table keyed by normalized barcode (UPC-A and EAN-13 match). Lookup order: saved products, then Open Food Facts. The Open Food Facts front photo is stored on the item and the product.
+- The UI uses Archivo, a yellow scan button, one colored bar per storage place, and product photos (or a letter tile). Icons come from `node scripts/make-icons.mjs`.
 - Review screen: the parsed list is editable. Fix names, amounts, units, and locations, drop wrong rows, then add. Never auto-save.
 - Images are shrunk in the browser to 1600px on the long edge before upload.
 - Env: `ANTHROPIC_API_KEY` (required), `ANTHROPIC_MODEL` (optional, default `claude-sonnet-5-5`).

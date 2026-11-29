@@ -22,12 +22,13 @@ export async function GET(_req: Request, ctx: { params: Promise<{ barcode: strin
       brand: saved.brand,
       unit: saved.unit,
       location: saved.location,
+      imageUrl: saved.image_url,
     });
   }
 
   try {
     const res = await fetch(
-      `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,brands,quantity`,
+      `https://world.openfoodfacts.org/api/v2/product/${barcode}.json?fields=product_name,brands,quantity,image_front_small_url`,
       {
         headers: { "User-Agent": "pantry-tracker/0.1 (personal home use)" },
         signal: AbortSignal.timeout(6000),
@@ -36,7 +37,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ barcode: strin
     if (!res.ok) return NextResponse.json({ found: false });
     const data = (await res.json()) as {
       status?: number;
-      product?: { product_name?: string; brands?: string; quantity?: string };
+      product?: { product_name?: string; brands?: string; quantity?: string; image_front_small_url?: string };
     };
     if (data.status !== 1 || !data.product?.product_name) {
       return NextResponse.json({ found: false });
@@ -47,6 +48,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ barcode: strin
       name: data.product.product_name,
       brand: data.product.brands?.split(",")[0]?.trim() ?? null,
       packageSize: data.product.quantity ?? null,
+      imageUrl: data.product.image_front_small_url ?? null,
     });
   } catch {
     return NextResponse.json({ found: false, lookupFailed: true });

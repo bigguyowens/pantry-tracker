@@ -10,6 +10,7 @@ export type Item = {
   quantity: number;
   unit: string;
   location: string;
+  image_url: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -33,6 +34,7 @@ export type NewItem = {
   quantity: number;
   unit?: string;
   location?: string;
+  image_url?: string | null;
 };
 
 let db: Database.Database | null = null;
@@ -92,6 +94,13 @@ function migrate(d: Database.Database) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  addColumn(d, "items", "image_url", "TEXT");
+  addColumn(d, "products", "image_url", "TEXT");
+}
+
+function addColumn(d: Database.Database, table: string, column: string, ddl: string) {
+  const cols = d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${ddl}`);
 }
 
 export type Product = {
@@ -100,6 +109,7 @@ export type Product = {
   brand: string | null;
   unit: string;
   location: string;
+  image_url: string | null;
 };
 
 /**
@@ -118,22 +128,24 @@ export function rememberProduct(p: {
   brand?: string | null;
   unit?: string;
   location?: string;
+  image_url?: string | null;
 }) {
   const code = normalizeBarcode(p.barcode);
   if (!code) return;
   getDb()
     .prepare(
-      `INSERT INTO products (barcode, name, brand, unit, location) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO products (barcode, name, brand, unit, location, image_url) VALUES (?, ?, ?, ?, ?, ?)
        ON CONFLICT(barcode) DO UPDATE SET name = excluded.name, brand = excluded.brand,
-         unit = excluded.unit, location = excluded.location, updated_at = datetime('now')`,
+         unit = excluded.unit, location = excluded.location,
+         image_url = COALESCE(excluded.image_url, products.image_url), updated_at = datetime('now')`,
     )
-    .run(code, p.name, p.brand ?? null, p.unit ?? "count", p.location ?? "pantry");
+    .run(code, p.name, p.brand ?? null, p.unit ?? "count", p.location ?? "pantry", p.image_url ?? null);
 }
 
 export function findProduct(barcode: string): Product | undefined {
   const code = normalizeBarcode(barcode);
   if (!code) return undefined;
-  return getDb().prepare("SELECT barcode, name, brand, unit, location FROM products WHERE barcode = ?").get(code) as
+  return getDb().prepare("SELECT barcode, name, brand, unit, location, image_url FROM products WHERE barcode = ?").get(code) as
     | Product
     | undefined;
 }
@@ -155,21 +167,28 @@ export function addItem(input: NewItem): Item {
   const unit = input.unit ?? "count";
   const code = normalizeBarcode(input.barcode);
   if (code) {
-    rememberProduct({ barcode: code, name: input.name, brand: input.brand, unit, location: input.location });
+    rememberProduct({
+      barcode: code,
+      name: input.name,
+      brand: input.brand,
+      unit,
+      location: input.location,
+      image_url: input.image_url,
+    });
     // ltrim so the same product scanned as UPC-A or EAN-13 merges into one row.
     const existing = d
       .prepare("SELECT * FROM items WHERE ltrim(barcode, '0') = ? AND unit = ?")
       .get(code, unit) as Item | undefined;
     if (existing) {
       d.prepare(
-        "UPDATE items SET quantity = quantity + ?, updated_at = datetime('now') WHERE id = ?",
-      ).run(input.quantity, existing.id);
+        "UPDATE items SET quantity = quantity + ?, image_url = COALESCE(image_url, ?), updated_at = datetime('now') WHERE id = ?",
+      ).run(input.quantity, input.image_url ?? null, existing.id);
       return getItem(existing.id)!;
     }
   }
   const info = d
     .prepare(
-      "INSERT INTO items (name, brand, barcode, quantity, unit, location) VALUES (?, ?, ?, ?, ?, ?)",
+      "INSERT INTO items (name, brand, barcode, quantity, unit, location, image_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
     )
     .run(
       input.name,
@@ -178,6 +197,7 @@ export function addItem(input: NewItem): Item {
       input.quantity,
       unit,
       input.location ?? "pantry",
+      input.image_url ?? null,
     );
   return getItem(Number(info.lastInsertRowid))!;
 }

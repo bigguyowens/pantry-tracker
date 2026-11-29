@@ -60,7 +60,24 @@ describe("remembered products", () => {
       brand: "Jif",
       unit: "count",
       location: "pantry",
+      image_url: null,
     });
+  });
+
+  it("keeps the product photo, and does not lose it when the item is re-added without one", () => {
+    const img = "https://images.openfoodfacts.org/images/products/051/500/255/162/front_en.small.jpg";
+    addItem({ name: "Peanut butter", barcode: "051500255162", quantity: 1, image_url: img });
+    addItem({ name: "Peanut butter", barcode: "051500255162", quantity: 1 });
+    expect(findProduct("051500255162")?.image_url).toBe(img);
+  });
+
+  it("fills in a missing photo on an existing row", () => {
+    const img = "https://images.openfoodfacts.org/x.jpg";
+    const a = addItem({ name: "Oats", barcode: "012345678905", quantity: 1 });
+    expect(a.image_url).toBeNull();
+    const b = addItem({ name: "Oats", barcode: "012345678905", quantity: 1, image_url: img });
+    expect(b.id).toBe(a.id);
+    expect(b.image_url).toBe(img);
   });
 
   it("finds a product whether it is scanned as UPC-A or EAN-13", () => {
