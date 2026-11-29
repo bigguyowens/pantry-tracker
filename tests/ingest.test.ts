@@ -68,7 +68,8 @@ describe("parseGroceryImage", () => {
     expect(url).toBe("https://api.anthropic.com/v1/messages");
     expect(init.headers["x-api-key"]).toBe("test-key");
     const body = JSON.parse(init.body);
-    expect(body.tool_choice).toEqual({ type: "tool", name: "record_items" });
+    expect(body.tool_choice).toEqual({ type: "auto" });
+    expect(body.tools[0].name).toBe("record_items");
     expect(body.messages[0].content[0].source.data).toBe("AAAA");
   });
 
@@ -82,6 +83,18 @@ describe("parseGroceryImage", () => {
     await expect(
       parseGroceryImage({ imageBase64: "AAAA", mediaType: "image/jpeg", kind: "photo", fetchImpl }),
     ).rejects.toThrow("status 429");
+  });
+
+  it("returns a note when the model answers in text instead of the tool", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "test-key");
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ content: [{ type: "text", text: "I see milk." }] }),
+    }) as unknown as typeof fetch;
+    const out = await parseGroceryImage({ imageBase64: "AAAA", mediaType: "image/jpeg", kind: "photo", fetchImpl });
+    expect(out.items).toEqual([]);
+    expect(out.note).toMatch(/Try again/);
   });
 
   it("returns an empty list when the model finds nothing", async () => {

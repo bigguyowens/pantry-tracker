@@ -70,7 +70,8 @@ export async function parseGroceryImage(args: {
       model: process.env.ANTHROPIC_MODEL ?? "claude-sonnet-5-5",
       max_tokens: 2000,
       tools: [TOOL],
-      tool_choice: { type: "tool", name: TOOL.name },
+      // Forced tool choice is rejected by current models, so ask for the tool in the prompt.
+      tool_choice: { type: "auto" },
       messages: [
         {
           role: "user",
@@ -79,7 +80,7 @@ export async function parseGroceryImage(args: {
               type: "image",
               source: { type: "base64", media_type: args.mediaType, data: args.imageBase64 },
             },
-            { type: "text", text: PROMPTS[args.kind] },
+            { type: "text", text: `${PROMPTS[args.kind]} Always answer by calling the ${TOOL.name} tool.` },
           ],
         },
       ],
@@ -88,7 +89,7 @@ export async function parseGroceryImage(args: {
   });
 
   if (!res.ok) {
-    // Status only. The response body can echo request details, so it is not passed on.
+    // Status only in the thrown error. The response body is never passed on.
     throw new Error(`Vision request failed with status ${res.status}`);
   }
 
@@ -96,7 +97,8 @@ export async function parseGroceryImage(args: {
     content?: { type: string; name?: string; input?: { items?: unknown; note?: unknown } }[];
   };
   const block = data.content?.find((b) => b.type === "tool_use" && b.name === TOOL.name);
-  const items = normalizeParsed(block?.input?.items);
-  const note = typeof block?.input?.note === "string" && block.input.note.trim() ? block.input.note.trim() : null;
+  if (!block) return { items: [], note: "The reader did not return a list. Try again with a clearer photo." };
+  const items = normalizeParsed(block.input?.items);
+  const note = typeof block.input?.note === "string" && block.input.note.trim() ? block.input.note.trim() : null;
   return { items, note };
 }

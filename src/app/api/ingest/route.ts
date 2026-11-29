@@ -37,6 +37,8 @@ export async function POST(req: Request) {
         { status: 503 },
       );
     }
+    // Log the message only. It never contains the key or the image.
+    console.error("ingest failed:", e instanceof Error ? e.message : "unknown error");
     return NextResponse.json({ error: "Could not read that image. Try again." }, { status: 502 });
   }
 }
