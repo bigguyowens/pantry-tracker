@@ -21,6 +21,15 @@ type Item = {
   image_url: string | null;
 };
 
+type GroceryEntry = { id: number; name: string; note: string | null; item_id: number | null; done: number };
+
+type View =
+  | { name: "home" }
+  | { name: "category"; loc: string }
+  | { name: "search" }
+  | { name: "add" }
+  | { name: "list" };
+
 type ProjectTotal = { project: string; item_name: string; unit: string; total: number };
 
 type Draft = {
@@ -58,25 +67,69 @@ async function postJson(url: string, body: unknown, method = "POST") {
   return fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
 
+const Icon = ({ d, size = 24 }: { d: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d={d} />
+  </svg>
+);
+const ICON = {
+  home: "M4 11l8-7 8 7v9H4z",
+  list: "M5 6h14M5 12h14M5 18h9",
+  plus: "M12 5v14M5 12h14",
+  search: "M20 20l-4-4M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14z",
+  scan: "M4 8V5h3M17 4h3v3M20 16v3h-3M7 20H4v-3M8 8v8M12 8v8M16 8v8",
+  hand: "M12 20h8M4 20l1-4L16 5l3 3L8 19z",
+  receipt: "M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6",
+  camera: "M4 8h3l2-3h6l2 3h3v11H4zM12 17a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7z",
+  check: "M5 12l5 5 9-10",
+};
+
 export default function Inventory() {
   const [items, setItems] = useState<Item[]>([]);
   const [totals, setTotals] = useState<ProjectTotal[]>([]);
+  const [grocery, setGrocery] = useState<GroceryEntry[]>([]);
+  const [view, setView] = useState<View>({ name: "home" });
   const [sheet, setSheet] = useState<SheetState>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
+  const [theme, setTheme] = useState<"auto" | "light" | "dark">("auto");
   const receiptInput = useRef<HTMLInputElement>(null);
   const photoInput = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
-    const [a, b] = await Promise.all([fetch("/api/items"), fetch("/api/usage")]);
+    const [a, b, c] = await Promise.all([fetch("/api/items"), fetch("/api/usage"), fetch("/api/grocery")]);
     if (a.ok) setItems((await a.json()).items);
     if (b.ok) setTotals((await b.json()).projects);
+    if (c.ok) setGrocery((await c.json()).entries);
   }, []);
 
   useEffect(() => {
     load();
+    try {
+      const t = localStorage.getItem("pantry-theme");
+      if (t === "light" || t === "dark") setTheme(t);
+    } catch {}
   }, [load]);
+
+  function chooseTheme(t: "auto" | "light" | "dark") {
+    setTheme(t);
+    try {
+      if (t === "auto") {
+        localStorage.removeItem("pantry-theme");
+        delete document.documentElement.dataset.theme;
+      } else {
+        localStorage.setItem("pantry-theme", t);
+        document.documentElement.dataset.theme = t;
+      }
+    } catch {}
+  }
+
+  const go = (v: View) => {
+    setStatus(null);
+    window.scrollTo(0, 0);
+    setView(v);
+  };
 
   const close = useCallback(() => setSheet(null), []);
 
@@ -166,53 +219,260 @@ export default function Inventory() {
     return [...map.entries()];
   }, [totals]);
 
-  const visible = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return q ? items.filter((i) => `${i.name} ${i.brand ?? ""}`.toLowerCase().includes(q)) : items;
-  }, [items, search]);
+  const rank = (l: string) => {
+    const n = (LOCATIONS as readonly string[]).indexOf(l);
+    return n === -1 ? LOCATIONS.length : n;
+  };
 
+  // Home shows the two newest items per place. The category page shows them all.
   const byLocation = useMemo(() => {
     const map = new Map<string, Item[]>();
-    for (const i of visible) map.set(i.location, [...(map.get(i.location) ?? []), i]);
-    // Fixed aisle order, not alphabetical. Unknown places go last.
-    const rank = (l: string) => {
-      const n = (LOCATIONS as readonly string[]).indexOf(l);
-      return n === -1 ? LOCATIONS.length : n;
-    };
+    for (const i of items) map.set(i.location, [...(map.get(i.location) ?? []), i]);
     return [...map.entries()].sort((a, b) => rank(a[0]) - rank(b[0]));
-  }, [visible]);
+  }, [items]);
+
+  const results = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    return items.filter((i) => `${i.name} ${i.brand ?? ""} ${i.location}`.toLowerCase().includes(q));
+  }, [items, search]);
 
   onScanRef.current = onScan;
   sheetOpenRef.current = sheet !== null;
 
   const openItem = sheet?.type === "item" ? items.find((i) => i.id === sheet.id) : undefined;
+  const open = (id: number) => setSheet({ type: "item", id });
+  const toBuy = grocery.filter((g) => !g.done).length;
+  const tab = view.name === "add" ? "add" : view.name === "list" ? "list" : "shelves";
+
+  const itemRow = (i: Item, showPlace = false) => (
+    <button className="item-row" key={i.id} data-loc={i.location} onClick={() => open(i.id)}>
+      <Thumb name={i.name} src={i.image_url} loc={i.location} />
+      <span>
+        <strong>{i.name}</strong>
+        <span className="muted block">{[i.brand, showPlace ? cap(i.location) : null].filter(Boolean).join(" · ")}</span>
+      </span>
+      <span className={i.quantity === 0 ? "qty out" : "qty"}>
+        <span className="num">{fmt(i.quantity)}</span>
+        <span className="unit">{unitLabel(i.unit)}</span>
+      </span>
+    </button>
+  );
+
+  const statusBox = status && (
+    <p className="status" role="status">
+      {status}
+    </p>
+  );
+
+  async function toggleGrocery(g: GroceryEntry) {
+    await postJson(`/api/grocery/${g.id}`, { done: !g.done }, "PATCH");
+    load();
+  }
+  async function removeGrocery(g: GroceryEntry) {
+    await fetch(`/api/grocery/${g.id}`, { method: "DELETE" });
+    load();
+  }
+  async function clearChecked() {
+    await fetch("/api/grocery", { method: "DELETE" });
+    load();
+  }
 
   return (
     <>
-      <button className="primary scan" onClick={() => setSheet({ type: "scan" })}>
-        <svg width="34" height="26" viewBox="0 0 34 26" aria-hidden="true">
-          <g fill="#fff">
-            <rect x="0" y="0" width="4" height="26" />
-            <rect x="7" y="0" width="2" height="26" />
-            <rect x="12" y="0" width="5" height="26" />
-            <rect x="20" y="0" width="2" height="26" />
-            <rect x="25" y="0" width="3" height="26" />
-            <rect x="31" y="0" width="3" height="26" />
-          </g>
-        </svg>
-        Scan barcode
-      </button>
-      <div className="toolbar">
-        <button className="ghost" onClick={() => setSheet({ type: "add", draft: blank })}>
-          Add by hand
-        </button>
-        <button className="ghost" disabled={busy} onClick={() => receiptInput.current?.click()}>
-          Read receipt
-        </button>
-        <button className="ghost" disabled={busy} onClick={() => photoInput.current?.click()}>
-          Photo of items
-        </button>
-      </div>
+      {view.name === "home" && (
+        <>
+          <div className="pad">
+            <h1>Pantry</h1>
+            <p className="muted sub">
+              {items.length ? `${items.length} ${items.length === 1 ? "item" : "items"} on the shelves` : "Nothing on the shelves yet"}
+            </p>
+            <button className="searchbar" onClick={() => go({ name: "search" })}>
+              <Icon d={ICON.search} size={18} />
+              Search the shelves
+            </button>
+          </div>
+          {statusBox}
+          {items.length === 0 && (
+            <p className="muted empty">Tap Add below to scan a barcode or read a receipt.</p>
+          )}
+          {byLocation.map(([loc, list]) => {
+            const recent = [...list].sort((a, b) => b.id - a.id).slice(0, 2);
+            return (
+              <section className="band" key={loc} data-loc={loc}>
+                <div className="band-head">
+                  <h2>
+                    {cap(loc)}
+                    <span className="count">{list.length}</span>
+                  </h2>
+                  {list.length > 2 && (
+                    <button className="link" onClick={() => go({ name: "category", loc })}>
+                      See all {list.length}
+                    </button>
+                  )}
+                </div>
+                {recent.map((i) => itemRow(i))}
+              </section>
+            );
+          })}
+          {projects.length > 0 && (
+            <section className="band" data-loc="other">
+              <div className="band-head">
+                <h2>Used by project</h2>
+              </div>
+              {projects.map(([name, rows]) => (
+                <div className="item-row" style={{ gridTemplateColumns: "1fr" }} key={name}>
+                  <span>
+                    <strong>{name}</strong>
+                    {rows.map((r) => (
+                      <span className="muted block" key={`${r.item_name}-${r.unit}`}>
+                        {r.item_name}: {fmt(r.total)} {r.unit}
+                      </span>
+                    ))}
+                  </span>
+                </div>
+              ))}
+            </section>
+          )}
+        </>
+      )}
+
+      {view.name === "category" && (
+        <>
+          <div className="page-head">
+            <button className="ghost back" onClick={() => go({ name: "home" })}>
+              Back
+            </button>
+            <h1>{cap(view.loc)}</h1>
+          </div>
+          {statusBox}
+          <section className="band" data-loc={view.loc}>
+            <div className="band-head">
+              <h2>
+                {byLocation.find(([l]) => l === view.loc)?.[1].length ?? 0} items
+              </h2>
+            </div>
+            <div className="list-2">
+              {(byLocation.find(([l]) => l === view.loc)?.[1] ?? [])
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name))
+                .map((i) => itemRow(i))}
+            </div>
+          </section>
+        </>
+      )}
+
+      {view.name === "search" && (
+        <>
+          <div className="pad search-top">
+            <input
+              autoFocus
+              type="search"
+              placeholder="Search the shelves"
+              aria-label="Search the shelves"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <button
+              className="ghost"
+              onClick={() => {
+                setSearch("");
+                go({ name: "home" });
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+          <section className="band" data-loc="other" style={{ marginTop: 18 }}>
+            <div className="band-head">
+              <h2>{search.trim() ? `${results.length} ${results.length === 1 ? "result" : "results"}` : "Type to search"}</h2>
+            </div>
+            <div className="list-2">{results.map((i) => itemRow(i, true))}</div>
+            {search.trim() && results.length === 0 && (
+              <p className="muted empty">Nothing matches “{search.trim()}”.</p>
+            )}
+          </section>
+        </>
+      )}
+
+      {view.name === "add" && (
+        <>
+          <div className="pad">
+            <h1>Add</h1>
+            <p className="muted sub">Put something on the shelves.</p>
+            <p className="muted sub wide-only">Handheld scanner ready. Point it at a barcode and pull the trigger.</p>
+          </div>
+          {statusBox}
+          <div className="actions">
+            <button className="action" onClick={() => setSheet({ type: "scan" })}>
+              <Icon d={ICON.scan} size={28} />
+              <span><strong>Scan a barcode</strong><span className="muted">Use the camera</span></span>
+            </button>
+            <button className="action" onClick={() => setSheet({ type: "add", draft: blank })}>
+              <Icon d={ICON.hand} size={28} />
+              <span><strong>Add by hand</strong><span className="muted">Type the name and amount</span></span>
+            </button>
+            <button className="action" disabled={busy} onClick={() => receiptInput.current?.click()}>
+              <Icon d={ICON.receipt} size={28} />
+              <span><strong>Read a receipt</strong><span className="muted">Take a photo of it</span></span>
+            </button>
+            <button className="action" disabled={busy} onClick={() => photoInput.current?.click()}>
+              <Icon d={ICON.camera} size={28} />
+              <span><strong>Photo of items</strong><span className="muted">Groceries on the counter</span></span>
+            </button>
+          </div>
+          <div className="settings">
+            <h4 style={{ marginTop: 0 }}>Appearance</h4>
+            <div className="seg" role="group" aria-label="Appearance">
+              {(["auto", "light", "dark"] as const).map((t) => (
+                <button key={t} aria-pressed={theme === t} onClick={() => chooseTheme(t)}>
+                  {cap(t)}
+                </button>
+              ))}
+            </div>
+          </div>
+        </>
+      )}
+
+      {view.name === "list" && (
+        <>
+          <div className="pad">
+            <h1>Grocery list</h1>
+            <p className="muted sub">{toBuy ? `${toBuy} to buy` : "Nothing to buy"}</p>
+          </div>
+          <GroceryAdd onAdded={load} />
+          <div className="glist">
+            {grocery.length === 0 && <p className="muted empty">When something runs out, it shows up here.</p>}
+            {grocery.map((g) => (
+              <div className={g.done ? "gitem done" : "gitem"} key={g.id}>
+                <button
+                  className="gitem grow"
+                  style={{ border: 0, padding: 0, minHeight: 0 }}
+                  onClick={() => toggleGrocery(g)}
+                  aria-pressed={!!g.done}
+                >
+                  <span className="box"><Icon d={ICON.check} size={16} /></span>
+                  <span>
+                    <strong>{g.name}</strong>
+                    {g.note && <span className="muted block">{g.note}</span>}
+                  </span>
+                </button>
+                <button className="link" onClick={() => removeGrocery(g)} aria-label={`Remove ${g.name}`}>
+                  Remove
+                </button>
+              </div>
+            ))}
+          </div>
+          {grocery.some((g) => g.done) && (
+            <div className="glist-foot">
+              <button className="ghost" onClick={clearChecked}>
+                Clear checked
+              </button>
+            </div>
+          )}
+        </>
+      )}
+
       <input
         ref={receiptInput}
         type="file"
@@ -235,73 +495,22 @@ export default function Inventory() {
           e.target.value = "";
         }}
       />
-      <p className="muted wide-only">Handheld scanner ready. Point it at a barcode and pull the trigger.</p>
-      {status && (
-        <p className="status" role="status">
-          {status}
-        </p>
-      )}
 
-      <input
-        className="find"
-        placeholder="Search the shelves"
-        aria-label="Search the shelves"
-        value={search}
-        onChange={(e) => setSearch(e.target.value)}
-      />
-      {items.length > 0 && (
-        <p className="muted summary">
-          {items.length} {items.length === 1 ? "item" : "items"} in {byLocation.length}{" "}
-          {byLocation.length === 1 ? "place" : "places"}
-        </p>
-      )}
-      {byLocation.length === 0 && (
-        <p className="muted">
-          {items.length ? "No matches." : "Nothing on the shelves yet. Scan a barcode or read a receipt."}
-        </p>
-      )}
-      {byLocation.map(([loc, list]) => (
-        <section key={loc} data-loc={loc}>
-          <h2 className="aisle">
-            <span>{cap(loc)}</span>
-            <span className="count">{list.length}</span>
-          </h2>
-          {list.map((i) => (
-            <button className="item-row" key={i.id} data-loc={i.location} onClick={() => setSheet({ type: "item", id: i.id })}>
-              <Thumb name={i.name} src={i.image_url} loc={i.location} />
-              <span>
-                <strong>{i.name}</strong>
-                {i.brand && <span className="muted block">{i.brand}</span>}
-              </span>
-              <span className={i.quantity === 0 ? "qty out" : "qty"}>
-                <span className="num">{fmt(i.quantity)}</span>
-                <span className="unit">{unitLabel(i.unit)}</span>
-              </span>
-            </button>
-          ))}
-        </section>
-      ))}
-
-      {projects.length > 0 && (
-        <section data-loc="other">
-          <h2 className="aisle">
-            <span>Used by project</span>
-          </h2>
-          {projects.map(([name, rows]) => (
-            <div className="project" key={name}>
-              <strong>{name}</strong>
-              {rows.map((r) => (
-                <div className="muted" key={`${r.item_name}-${r.unit}`}>
-                  <span>{r.item_name}</span>
-                  <span>
-                    {fmt(r.total)} {r.unit}
-                  </span>
-                </div>
-              ))}
-            </div>
-          ))}
-        </section>
-      )}
+      <nav className="tabbar" aria-label="Main">
+        <button className="tab" aria-current={tab === "shelves" ? "page" : undefined} onClick={() => go({ name: "home" })}>
+          <Icon d={ICON.home} />
+          Shelves
+        </button>
+        <button className="tab" aria-current={tab === "list" ? "page" : undefined} onClick={() => go({ name: "list" })}>
+          <Icon d={ICON.list} />
+          List
+          {toBuy > 0 && <span className="badge">{toBuy}</span>}
+        </button>
+        <button className="tab" aria-current={tab === "add" ? "page" : undefined} onClick={() => go({ name: "add" })}>
+          <Icon d={ICON.plus} />
+          Add
+        </button>
+      </nav>
 
       {sheet?.type === "scan" && (
         <Sheet title="Scan a barcode" onClose={close}>
@@ -345,6 +554,27 @@ export default function Inventory() {
         />
       )}
     </>
+  );
+}
+
+function GroceryAdd({ onAdded }: { onAdded: () => void }) {
+  const [name, setName] = useState("");
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!name.trim()) return;
+    const res = await postJson("/api/grocery", { name });
+    if (res.ok) {
+      setName("");
+      onAdded();
+    }
+  }
+  return (
+    <form className="add-line" onSubmit={submit}>
+      <input placeholder="Add to the list" aria-label="Add to the list" value={name} onChange={(e) => setName(e.target.value)} />
+      <button className="primary" type="submit">
+        Add
+      </button>
+    </form>
   );
 }
 
@@ -502,18 +732,21 @@ function ItemSheet({
     });
     if (!res.ok) return setError("Enter an amount above zero.");
     const data = await res.json();
-    onChanged(
-      data.clamped
-        ? `You only had ${fmt(item.quantity)} ${item.unit}. ${item.name} is now at 0.`
-        : `Used ${amount} ${item.unit} of ${item.name}.`,
-    );
+    const base = data.clamped
+      ? `You only had ${fmt(item.quantity)} ${item.unit}. ${item.name} is now at 0.`
+      : `Used ${amount} ${item.unit} of ${item.name}.`;
+    onChanged(data.addedToList ? `${base} Added to your grocery list.` : base);
   }
 
   async function setQuantity(e: React.FormEvent) {
     e.preventDefault();
     const res = await postJson(`/api/items/${item.id}`, { quantity: Number(setTo) }, "PATCH");
     if (!res.ok) return setError("Enter a quantity of zero or more.");
-    onChanged(`${item.name} set to ${setTo} ${item.unit}.`);
+    onChanged(
+      Number(setTo) === 0
+        ? `${item.name} is at 0. Added to your grocery list.`
+        : `${item.name} set to ${setTo} ${item.unit}.`,
+    );
   }
 
   async function remove() {

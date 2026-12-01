@@ -2,8 +2,8 @@
 import fs from "node:fs";
 import zlib from "node:zlib";
 
-const INK = [20, 23, 28];
-const TAG = [139, 167, 212];
+const INK = [28, 30, 34];
+const TAG = [233, 201, 182];
 // Barcode bar widths, alternating ink and yellow starting with ink.
 const BARS = [3, 1, 2, 1, 1, 3, 1, 2, 2, 1, 3, 1, 1, 2, 1];
 const BAR_TOTAL = BARS.reduce((a, b) => a + b, 0);

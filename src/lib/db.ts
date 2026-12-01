@@ -94,6 +94,16 @@ function migrate(d: Database.Database) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
   `);
+  d.exec(`
+    CREATE TABLE IF NOT EXISTS grocery (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      note TEXT,
+      item_id INTEGER REFERENCES items(id) ON DELETE SET NULL,
+      done INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+  `);
   addColumn(d, "items", "image_url", "TEXT");
   addColumn(d, "products", "image_url", "TEXT");
 }
@@ -183,7 +193,9 @@ export function addItem(input: NewItem): Item {
       d.prepare(
         "UPDATE items SET quantity = quantity + ?, image_url = COALESCE(image_url, ?), updated_at = datetime('now') WHERE id = ?",
       ).run(input.quantity, input.image_url ?? null, existing.id);
-      return getItem(existing.id)!;
+      const merged = getItem(existing.id)!;
+      syncGrocery(merged);
+      return merged;
     }
   }
   const info = d
@@ -199,7 +211,9 @@ export function addItem(input: NewItem): Item {
       input.location ?? "pantry",
       input.image_url ?? null,
     );
-  return getItem(Number(info.lastInsertRowid))!;
+  const created = getItem(Number(info.lastInsertRowid))!;
+  syncGrocery(created);
+  return created;
 }
 
 export function updateItem(
@@ -214,7 +228,9 @@ export function updateItem(
       "UPDATE items SET name=?, brand=?, quantity=?, unit=?, location=?, updated_at=datetime('now') WHERE id=?",
     )
     .run(next.name, next.brand, next.quantity, next.unit, next.location, id);
-  return getItem(id);
+  const updated = getItem(id)!;
+  if (patch.quantity !== undefined) syncGrocery(updated);
+  return updated;
 }
 
 export function deleteItem(id: number): boolean {
@@ -228,7 +244,7 @@ export function deleteItem(id: number): boolean {
 export function useItem(
   id: number,
   args: { amount: number; project?: string | null; note?: string | null; user: string },
-): { item: Item; clamped: boolean } | undefined {
+): { item: Item; clamped: boolean; addedToList: boolean } | undefined {
   const d = getDb();
   const tx = d.transaction(() => {
     const item = getItem(id);
@@ -239,7 +255,8 @@ export function useItem(
     d.prepare(
       "INSERT INTO usage_log (item_id, amount, unit, project, note, user) VALUES (?, ?, ?, ?, ?, ?)",
     ).run(id, args.amount, item.unit, args.project ?? null, args.note ?? null, args.user);
-    return { item: getItem(id)!, clamped };
+    const updated = getItem(id)!;
+    return { item: updated, clamped, addedToList: syncGrocery(updated) };
   });
   return tx();
 }
@@ -266,4 +283,56 @@ export function projectTotals(): { project: string; item_name: string; unit: str
        ORDER BY u.project, i.name`,
     )
     .all() as { project: string; item_name: string; unit: string; total: number }[];
+}
+
+export type GroceryEntry = {
+  id: number;
+  name: string;
+  note: string | null;
+  item_id: number | null;
+  done: number;
+  created_at: string;
+};
+
+export function listGrocery(): GroceryEntry[] {
+  return getDb().prepare("SELECT * FROM grocery ORDER BY done, id DESC").all() as GroceryEntry[];
+}
+
+/** Add something to the list. The same open name (any case) is not added twice. */
+export function addGrocery(input: { name: string; note?: string | null; item_id?: number | null }): GroceryEntry {
+  const d = getDb();
+  const dup = d
+    .prepare("SELECT * FROM grocery WHERE done = 0 AND lower(name) = lower(?)")
+    .get(input.name) as GroceryEntry | undefined;
+  if (dup) return dup;
+  const info = d
+    .prepare("INSERT INTO grocery (name, note, item_id) VALUES (?, ?, ?)")
+    .run(input.name, input.note ?? null, input.item_id ?? null);
+  return d.prepare("SELECT * FROM grocery WHERE id = ?").get(Number(info.lastInsertRowid)) as GroceryEntry;
+}
+
+export function setGroceryDone(id: number, done: boolean): GroceryEntry | undefined {
+  const d = getDb();
+  d.prepare("UPDATE grocery SET done = ? WHERE id = ?").run(done ? 1 : 0, id);
+  return d.prepare("SELECT * FROM grocery WHERE id = ?").get(id) as GroceryEntry | undefined;
+}
+
+export function deleteGrocery(id: number): boolean {
+  return getDb().prepare("DELETE FROM grocery WHERE id = ?").run(id).changes > 0;
+}
+
+export function clearDoneGrocery(): number {
+  return getDb().prepare("DELETE FROM grocery WHERE done = 1").run().changes;
+}
+
+/** Out of stock goes on the list. Back in stock checks it off. Returns true if it was added. */
+function syncGrocery(item: Item): boolean {
+  const d = getDb();
+  if (item.quantity <= 0) {
+    const before = d.prepare("SELECT COUNT(*) AS n FROM grocery WHERE done = 0 AND lower(name) = lower(?)").get(item.name) as { n: number };
+    addGrocery({ name: item.name, note: "Ran out", item_id: item.id });
+    return before.n === 0;
+  }
+  d.prepare("UPDATE grocery SET done = 1 WHERE done = 0 AND item_id = ?").run(item.id);
+  return false;
 }
